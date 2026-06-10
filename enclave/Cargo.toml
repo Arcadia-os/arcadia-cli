@@ -1,0 +1,21 @@
+[package]
+name = "arcadia-enclave"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+# Crypto — shared via workspace (covers both rand_core for keygen
+# and alloc for no_std verification inside the enclave)
+ed25519-dalek = { workspace = true }
+
+# Hashing — no_std compatible, not needed by other crates so stays local
+sha2          = { version = "0.10", default-features = false }
+
+# Serialisation — shared via workspace
+serde         = { workspace = true }
+
+[profile.release]
+opt-level     = 3
+strip         = true
+lto           = true
+codegen-units = 1

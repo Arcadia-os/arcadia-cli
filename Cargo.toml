@@ -1,0 +1,84 @@
+[package]
+name = "arcadia-cli"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+members = [
+    "benchmark",
+    "enclave",
+]
+
+# ── Shared Dependencies ───────────────────────────────────────────────────────
+
+
+[workspace.dependencies]
+# Serialisation
+serde       = { version = "1.0", features = ["derive"] }
+serde_json  = { version = "1.0" }
+toml        = { version = "0.7" }
+
+# Crypto
+ed25519-dalek = { version = "2.1", features = ["rand_core", "alloc"] }
+hex           = { version = "0.4" }
+
+# Hardware discovery
+sysinfo     = { version = "0.30" }
+
+# Networking
+reqwest     = { version = "0.11", features = ["blocking", "rustls-tls"], default-features = false }
+
+# File handling
+tempfile    = { version = "3" }
+
+# Time
+chrono      = { version = "0.4", features = ["serde"] }
+
+# Terminal UI
+console     = { version = "0.15" }
+indicatif   = { version = "0.17" }
+
+# Shared memory IPC
+memmap2     = { version = "0.9" }
+
+# Logging
+log         = { version = "0.4" }
+simplelog   = { version = "0.12" }
+
+# CLI
+clap        = { version = "4.4", features = ["derive"] }
+
+# Hashing
+sha2        = { version = "0.10" }
+
+# Identity
+uuid        = { version = "=1.6.1", features = ["v4"] }
+rand_core   = { version = "0.6", features = ["std"] }
+
+# ── Main CLI Dependencies ─────────────────────────────────────────────────────
+# Only what arcadia-cli's main.rs needs directly.
+# benchmark/ and enclave/ declare their own [dependencies]
+[dependencies]
+arcadia-benchmark = { path = "benchmark" }
+clap          = { workspace = true }
+sysinfo       = { workspace = true }
+serde         = { workspace = true }
+toml          = { workspace = true }
+ed25519-dalek = { workspace = true }
+rand_core     = { workspace = true }
+uuid          = { workspace = true }
+indicatif     = { workspace = true }
+console       = { workspace = true }
+hex           = { workspace = true }
+chrono        = { workspace = true }
+reqwest       = { workspace = true }
+log           = { workspace = true }
+simplelog     = { workspace = true }
+sha2          = { workspace = true }
+
+[profile.release]
+strip         = true
+opt-level     = "z"
+
+[dev-dependencies]
+tempfile = { workspace = true }
