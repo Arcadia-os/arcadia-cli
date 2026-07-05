@@ -4,7 +4,8 @@
 // lifecycle orchestrator, broadcaster, and the BenchmarkArgs / run_engine
 // integration point for the parent CLI.
 //
-// Integration: your existing CLI wires in via:
+// Integration:
+// existing CLI wires in via:
 //   Benchmark(benchmark::BenchmarkArgs) => benchmark::run_engine(&args)
 //
 // Node ID: read from ~/.arcadia/config.toml (same as existing code).
