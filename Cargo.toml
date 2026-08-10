@@ -2,64 +2,105 @@
 name = "arcadia-cli"
 version = "0.1.0"
 edition = "2021"
-
+ 
 [workspace]
 members = [
     "benchmark",
     "enclave",
+    "display",
+    "panel",
+    "ebpf",
+    "dashboard",
 ]
-
+ 
 # ── Shared Dependencies ───────────────────────────────────────────────────────
-
-
+ 
 [workspace.dependencies]
 # Serialisation
 serde       = { version = "1.0", features = ["derive"] }
 serde_json  = { version = "1.0" }
 toml        = { version = "0.7" }
-
+ 
 # Crypto
 ed25519-dalek = { version = "2.1", features = ["rand_core", "alloc"] }
 hex           = { version = "0.4" }
-
+sha2          = { version = "0.10" }
+rcgen         = { version = "0.13", features = ["pem", "ring"] }
+pem           = { version = "3" }
+ 
 # Hardware discovery
 sysinfo     = { version = "0.30" }
-
-# Networking
+ 
+# Networking — blocking for CLI, async for panel
 reqwest     = { version = "0.11", features = ["blocking", "rustls-tls"], default-features = false }
-
+tokio       = { version = "1", features = ["full"] }
+axum        = { version = "0.7", features = ["macros", "ws"] }
+axum-extra  = { version = "0.9", features = ["cookie"] }
+tower       = { version = "0.4" }
+tower-http  = { version = "0.5", features = ["fs", "trace", "set-header"] }
+rustls         = { version = "=0.21.12" }
+rustls-pemfile = { version = "1" }
+hyper-util     = { version = "0.1", features = ["tokio", "server", "server-auto", "http1", "http2"] }
+hyper          = { version = "1", features = ["http1", "http2", "server"] }
+tokio-rustls = { version = "=0.24.1" }
+ 
 # File handling
 tempfile    = { version = "3" }
-
+ 
 # Time
 chrono      = { version = "0.4", features = ["serde"] }
-
+ 
 # Terminal UI
 console     = { version = "0.15" }
 indicatif   = { version = "0.17" }
-
+ 
+# HTML generation (pure Rust, compile-time checked)
+maud        = { version = "0.26", features = ["axum"] }
+ 
 # Shared memory IPC
 memmap2     = { version = "0.9" }
-
+ 
 # Logging
 log         = { version = "0.4" }
 simplelog   = { version = "0.12" }
-
+tracing     = { version = "0.1" }
+tracing-subscriber = { version = "0.3" }
+ 
 # CLI
 clap        = { version = "4.4", features = ["derive"] }
-
-# Hashing
-sha2        = { version = "0.10" }
-
+ 
 # Identity
-uuid        = { version = "=1.6.1", features = ["v4"] }
 rand_core   = { version = "0.6", features = ["std"] }
-
+uuid        = { version = "=1.6.1", features = ["v4"] }
+ 
+# System
+libc        = { version = "0.2" }
+ 
+# DRM/KMS
+drm         = { version = "0.12" }
+ 
+# Session state
+dashmap     = { version = "5" }
+ 
+# WebSocket
+tokio-tungstenite = { version = "0.21" }
+futures-util      = { version = "0.3" }
+ 
+# Image encoding for frame streaming
+png              = { version = "0.17" }
+ 
+# DNS resolution
+hickory-resolver = { version = "0.24" }
+ 
+# Network namespace / process isolation
+nix              = { version = "0.27", features = ["net", "process", "user", "mount", "sched"] }
+ 
 # ── Main CLI Dependencies ─────────────────────────────────────────────────────
-# Only what arcadia-cli's main.rs needs directly.
-# benchmark/ and enclave/ declare their own [dependencies]
+ 
 [dependencies]
 arcadia-benchmark = { path = "benchmark" }
+arcadia-display   = { path = "display" }
+arcadia-panel     = { path = "panel" }
 clap          = { workspace = true }
 sysinfo       = { workspace = true }
 serde         = { workspace = true }
@@ -75,10 +116,14 @@ reqwest       = { workspace = true }
 log           = { workspace = true }
 simplelog     = { workspace = true }
 sha2          = { workspace = true }
-
+rcgen         = { workspace = true }
+pem           = { workspace = true }
+libc          = { workspace = true }
+tokio         = { workspace = true }
+ 
 [profile.release]
 strip         = true
 opt-level     = "z"
-
+ 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -1,0 +1,15 @@
+[package]
+name = "arcadia-display"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+drm         = { workspace = true }
+serde       = { workspace = true }
+serde_json  = { workspace = true }
+log         = { workspace = true }
+sha2        = { workspace = true }
+chrono      = { workspace = true }
+
+[dev-dependencies]
+tempfile    = { workspace = true }

@@ -1,0 +1,458 @@
+// ============================================================================
+// arcadia-panel  —  dashboard.ts
+// Zero-trust browser-side dashboard logic.
+//
+// Security principles enforced throughout:
+//   - No `any` types — all data explicitly typed and runtime-validated
+//   - All API responses validated at runtime before use (types are erased
+//     at runtime — TypeScript alone cannot protect against malicious server)
+//   - CSRF token required on every mutating request
+//   - Wallet APIs called only after explicit operator action
+//   - No eval(), no Function(), no dynamic imports
+//   - DOM writes use textContent not innerHTML — XSS impossible
+//   - WebSocket reconnects with exponential backoff — no tight loops
+//
+// Build:
+//   cd panel/ts && tsc
+//   Output: panel/static/dashboard.js (committed to repo)
+//
+// The compiled output is embedded in ui.rs as a const &str and served
+// by the Rust panel with a strict Content-Security-Policy header.
+// ============================================================================
+"use strict";
+// ── Runtime Validators ────────────────────────────────────────────────────────
+// TypeScript types are erased at runtime. These functions validate actual
+// server responses before we touch any field — zero-trust applies to our
+// own server responses too.
+function validateNodeState(data) {
+    if (typeof data !== "object" || data === null) {
+        throw new Error("NodeState: expected object");
+    }
+    const d = data;
+    if (typeof d["node_id"] !== "string")
+        throw new Error("NodeState: invalid node_id");
+    if (typeof d["timestamp"] !== "number")
+        throw new Error("NodeState: invalid timestamp");
+    if (typeof d["hardware_profile"] !== "string")
+        throw new Error("NodeState: invalid hardware_profile");
+    if (typeof d["tee_score"] !== "number")
+        throw new Error("NodeState: invalid tee_score");
+    if (typeof d["network_score"] !== "number")
+        throw new Error("NodeState: invalid network_score");
+    if (typeof d["network_latency_ms"] !== "number")
+        throw new Error("NodeState: invalid network_latency_ms");
+    if (typeof d["stub_signed"] !== "boolean")
+        throw new Error("NodeState: invalid stub_signed");
+    // Bounds validation — scores cannot exceed their maximums
+    if (d["tee_score"] < 0 || d["tee_score"] > 80)
+        throw new Error("NodeState: tee_score out of range");
+    if (d["network_score"] < 0 || d["network_score"] > 13)
+        throw new Error("NodeState: network_score out of range");
+    return d;
+}
+function validateStateResponse(data) {
+    if (typeof data !== "object" || data === null) {
+        throw new Error("StateResponse: expected object");
+    }
+    const d = data;
+    if (typeof d["ok"] !== "boolean")
+        throw new Error("StateResponse: invalid ok");
+    if (d["state"] !== undefined && typeof d["state"] !== "string") {
+        throw new Error("StateResponse: invalid state");
+    }
+    if (d["error"] !== undefined && typeof d["error"] !== "string") {
+        throw new Error("StateResponse: invalid error");
+    }
+    return d;
+}
+const STATE_COLORS = {
+    IDLE: "#8B949E",
+    AVAILABLE: "#58A6FF",
+    MATCHED: "#D29922",
+    EXECUTING: "#3FB950",
+    VERIFYING: "#D29922",
+    SETTLING: "#58A6FF",
+};
+const STATE_DESCRIPTIONS = {
+    IDLE: "Node offline from task pool",
+    AVAILABLE: "Waiting for task assignment",
+    MATCHED: "Task assigned, preparing...",
+    EXECUTING: "Running compute task",
+    VERIFYING: "Output being verified",
+    SETTLING: "Processing payment...",
+};
+const LOCKED_STATES = new Set([
+    "MATCHED", "EXECUTING", "VERIFYING", "SETTLING"
+]);
+let currentState = "IDLE";
+function isValidState(value) {
+    return value in STATE_COLORS;
+}
+function applyState(state) {
+    currentState = state;
+    const badge = document.getElementById("state-badge");
+    const desc = document.getElementById("state-description");
+    const toggle = document.getElementById("lend-toggle");
+    const lockMsg = document.getElementById("lock-message");
+    const color = STATE_COLORS[state];
+    if (badge instanceof HTMLElement) {
+        // textContent is XSS-safe — never use innerHTML
+        badge.textContent = state;
+        badge.style.background = color;
+        badge.style.color = "#000";
+    }
+    if (desc instanceof HTMLElement) {
+        desc.textContent = STATE_DESCRIPTIONS[state];
+    }
+    const isLocked = LOCKED_STATES.has(state);
+    if (toggle !== null) {
+        toggle.disabled = isLocked;
+        toggle.checked = state !== "IDLE";
+    }
+    if (lockMsg instanceof HTMLElement) {
+        lockMsg.classList.toggle("hidden", !isLocked);
+    }
+    // State flow nodes
+    setFlowActive("flow-idle", state === "IDLE");
+    setFlowActive("flow-avail", state === "AVAILABLE" || state === "MATCHED");
+    setFlowActive("flow-active", state === "EXECUTING" || state === "VERIFYING" || state === "SETTLING");
+}
+function setFlowActive(id, active) {
+    const el = document.getElementById(id);
+    if (el instanceof HTMLElement) {
+        el.classList.toggle("flow-active", active);
+    }
+}
+// ── Lend Toggle ───────────────────────────────────────────────────────────────
+async function handleLendToggle(toggle) {
+    const csrf = toggle.getAttribute("data-csrf");
+    if (csrf === null || csrf.length !== 64) {
+        // CSRF token must be present and correct length (32 bytes = 64 hex chars)
+        showStatus("Security error: missing CSRF token", "error");
+        toggle.checked = !toggle.checked;
+        return;
+    }
+    const action = toggle.checked ? "go_available" : "go_idle";
+    toggle.disabled = true;
+    try {
+        const resp = await fetch("/api/state", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-CSRF-Token": csrf,
+            },
+            body: JSON.stringify({ action }),
+            // Credentials: same-origin only — never send to cross-origin
+            credentials: "same-origin",
+        });
+        if (!resp.ok) {
+            showStatus(`Request failed: ${resp.status.toString()}`, "error");
+            toggle.checked = !toggle.checked;
+            return;
+        }
+        const raw = await resp.json();
+        const data = validateStateResponse(raw);
+        if (data.ok && data.state !== undefined) {
+            const newState = data.state;
+            if (isValidState(newState)) {
+                applyState(newState);
+                showStatus(`✓ State: ${newState}`, "success");
+            }
+            else {
+                throw new Error(`Unknown state received: ${newState}`);
+            }
+        }
+        else {
+            showStatus(`✗ ${data.error ?? "Unknown error"}`, "error");
+            toggle.checked = !toggle.checked;
+        }
+    }
+    catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        showStatus(`✗ ${msg}`, "error");
+        toggle.checked = !toggle.checked;
+    }
+    finally {
+        toggle.disabled = false;
+    }
+}
+// ── Benchmark ─────────────────────────────────────────────────────────────────
+async function triggerBenchmark(btn) {
+    const csrf = btn.getAttribute("data-csrf");
+    if (csrf === null || csrf.length !== 64) {
+        showStatus("Security error: missing CSRF token", "error");
+        return;
+    }
+    btn.disabled = true;
+    btn.textContent = "⏳ Running...";
+    try {
+        const resp = await fetch("/api/benchmark", {
+            method: "POST",
+            headers: { "X-CSRF-Token": csrf },
+            credentials: "same-origin",
+        });
+        if (resp.status === 202) {
+            showStatus("✓ Benchmark started. Results appear in ~30s.", "success");
+        }
+        else {
+            const text = await resp.text();
+            // Sanitise server text before display — use textContent not innerHTML
+            showStatus(`✗ Error: ${text}`, "error");
+        }
+    }
+    catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        showStatus(`✗ ${msg}`, "error");
+    }
+    finally {
+        btn.disabled = false;
+        btn.textContent = "⚡ Benchmark";
+    }
+}
+// ── Wallet Connection ─────────────────────────────────────────────────────────
+// Wallet APIs are browser extension injections — we validate their presence
+// strictly before calling anything on them.
+async function connectWallet(type) {
+    // Enforce HTTPS — wallet APIs must not be called over plain HTTP
+    if (location.protocol !== "https:" && location.hostname !== "localhost") {
+        showStatus("Wallet connection requires HTTPS", "error");
+        return;
+    }
+    try {
+        if (type === "phantom") {
+            await connectPhantom();
+        }
+        else {
+            await connectMetaMask();
+        }
+    }
+    catch (err) {
+        const msg = err instanceof Error ? err.message : "Unknown error";
+        showStatus(`✗ Wallet error: ${msg}`, "error");
+    }
+}
+async function connectPhantom() {
+    const phantom = window.solana;
+    if (phantom === undefined || !phantom.isPhantom) {
+        showStatus("Phantom not installed. Get it at phantom.app", "error");
+        return;
+    }
+    const resp = await phantom.connect();
+    const address = resp.publicKey.toString();
+    // Validate address format — Solana base58, 32-44 chars
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) {
+        throw new Error("Invalid Solana address format received from Phantom");
+    }
+    const balance = await fetchSolBalance(address);
+    showWallet({ address, balance, type: "PHANTOM" });
+}
+async function connectMetaMask() {
+    const eth = window.ethereum;
+    if (eth === undefined || !eth.isMetaMask) {
+        showStatus("MetaMask not installed. Get it at metamask.io", "error");
+        return;
+    }
+    const accounts = await eth.request({ method: "eth_requestAccounts" });
+    // Validate response — must be non-empty array of strings
+    if (!Array.isArray(accounts) || accounts.length === 0) {
+        throw new Error("No accounts returned from MetaMask");
+    }
+    const address = accounts[0];
+    if (typeof address !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(address)) {
+        throw new Error("Invalid Ethereum address format received from MetaMask");
+    }
+    const balance = await fetchEthBalance(address, eth);
+    showWallet({ address, balance, type: "METAMASK" });
+}
+async function fetchSolBalance(address) {
+    // Solana RPC is in our eBPF allowlist — this call is permitted
+    try {
+        const resp = await fetch("https://api.mainnet-beta.solana.com", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "getBalance",
+                params: [address],
+            }),
+        });
+        if (!resp.ok)
+            return "— SOL";
+        const data = await resp.json();
+        if (typeof data === "object" && data !== null &&
+            "result" in data &&
+            typeof data["result"] === "object" &&
+            data["result"] !== null) {
+            const result = data["result"];
+            const value = result["value"];
+            if (typeof value === "number") {
+                return (value / 1e9).toFixed(4) + " SOL";
+            }
+        }
+        return "— SOL";
+    }
+    catch {
+        return "— SOL";
+    }
+}
+async function fetchEthBalance(address, eth) {
+    try {
+        const hex = await eth.request({
+            method: "eth_getBalance",
+            params: [address, "latest"],
+        });
+        if (typeof hex !== "string" || !/^0x[0-9a-fA-F]+$/.test(hex)) {
+            return "— ETH";
+        }
+        const wei = parseInt(hex, 16);
+        return (wei / 1e18).toFixed(4) + " ETH";
+    }
+    catch {
+        return "— ETH";
+    }
+}
+function showWallet(info) {
+    const badge = document.getElementById("wallet-badge");
+    const disconn = document.getElementById("wallet-disconnected");
+    const conn = document.getElementById("wallet-connected");
+    const addrEl = document.getElementById("wallet-address");
+    const balanceEl = document.getElementById("wallet-balance");
+    const badgeColor = info.type === "PHANTOM" ? "#AB9FF2" : "#F6851B";
+    if (badge instanceof HTMLElement) {
+        badge.textContent = info.type;
+        badge.style.background = badgeColor;
+        badge.style.color = "#000";
+    }
+    if (disconn instanceof HTMLElement)
+        disconn.classList.add("hidden");
+    if (conn instanceof HTMLElement)
+        conn.classList.remove("hidden");
+    // Truncate address for display — never show full address untruncated
+    const short = info.address.length > 20
+        ? `${info.address.slice(0, 8)}...${info.address.slice(-6)}`
+        : info.address;
+    // textContent is XSS-safe
+    if (addrEl instanceof HTMLElement)
+        addrEl.textContent = short;
+    if (balanceEl instanceof HTMLElement)
+        balanceEl.textContent = info.balance;
+}
+// ── WebSocket Frame Stream ─────────────────────────────────────────────────────
+let wsFrame = null;
+let wsReconnectDelay = 1000; // ms, doubles on each failure
+const WS_MAX_DELAY = 30000; // cap at 30s
+function startFrameStream() {
+    const canvas = document.getElementById("frame-canvas");
+    const status = document.getElementById("stream-status");
+    if (!(canvas instanceof HTMLCanvasElement))
+        return;
+    const ctx = canvas.getContext("2d");
+    if (ctx === null)
+        return;
+    // Only wss: in production — ws: allowed on localhost for development
+    const proto = location.protocol === "https:" ? "wss:" : "ws:";
+    const url = `${proto}//${location.host}/ws/frame`;
+    wsFrame = new WebSocket(url);
+    wsFrame.binaryType = "arraybuffer";
+    wsFrame.onopen = () => {
+        wsReconnectDelay = 1000; // reset backoff on successful connect
+        if (status instanceof HTMLElement) {
+            status.textContent = "Live";
+            status.style.background = "#3FB950";
+        }
+    };
+    wsFrame.onmessage = (evt) => {
+        if (!(evt.data instanceof ArrayBuffer))
+            return;
+        // Server sends PNG-encoded frames as binary messages
+        const blob = new Blob([evt.data], { type: "image/png" });
+        const url = URL.createObjectURL(blob);
+        const img = new Image();
+        img.onload = () => {
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            URL.revokeObjectURL(url);
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+        };
+        img.src = url;
+    };
+    wsFrame.onclose = () => {
+        if (status instanceof HTMLElement) {
+            status.textContent = "Reconnecting...";
+            status.style.background = "#D29922";
+        }
+        // Exponential backoff — prevents tight reconnect loops
+        setTimeout(() => {
+            wsReconnectDelay = Math.min(wsReconnectDelay * 2, WS_MAX_DELAY);
+            startFrameStream();
+        }, wsReconnectDelay);
+    };
+    wsFrame.onerror = () => {
+        if (status instanceof HTMLElement) {
+            status.textContent = "Error";
+            status.style.background = "#F85149";
+        }
+        // onclose fires after onerror — reconnect handled there
+    };
+}
+// ── Live Status Polling ───────────────────────────────────────────────────────
+const POLL_INTERVAL_MS = 10000;
+let pollTimer = null;
+async function pollStatus() {
+    try {
+        const resp = await fetch("/api/status", {
+            credentials: "same-origin",
+            headers: { "Accept": "application/json" },
+        });
+        if (resp.ok) {
+            const raw = await resp.json();
+            const data = validateNodeState(raw);
+            updateScoreBars(data);
+        }
+    }
+    catch {
+        // Silent — polling failure does not need user notification
+    }
+    finally {
+        pollTimer = setTimeout(() => { void pollStatus(); }, POLL_INTERVAL_MS);
+    }
+}
+function updateScoreBars(data) {
+    const teePct = Math.min(Math.max((data.tee_score / 80) * 100, 0), 100);
+    const netPct = Math.min(Math.max((data.network_score / 13) * 100, 0), 100);
+    const bars = document.querySelectorAll(".score-bar-fill");
+    const teeBar = bars[0];
+    const netBar = bars[1];
+    if (teeBar instanceof HTMLElement) {
+        teeBar.style.width = `${teePct.toFixed(1)}%`;
+    }
+    if (netBar instanceof HTMLElement) {
+        netBar.style.width = `${netPct.toFixed(1)}%`;
+    }
+}
+// ── Status Messages ───────────────────────────────────────────────────────────
+let statusTimer = null;
+function showStatus(text, type) {
+    const msg = document.getElementById("status-message");
+    if (!(msg instanceof HTMLElement))
+        return;
+    // textContent is XSS-safe — never use innerHTML for user-visible messages
+    msg.textContent = text;
+    msg.style.borderColor = type === "error" ? "var(--red)" : "var(--accent)";
+    msg.style.color = type === "error" ? "var(--red)" : "var(--accent)";
+    msg.classList.remove("hidden");
+    // Clear previous timer
+    if (statusTimer !== null)
+        clearTimeout(statusTimer);
+    statusTimer = setTimeout(() => {
+        msg.classList.add("hidden");
+    }, 5000);
+}
+// ── Init ──────────────────────────────────────────────────────────────────────
+document.addEventListener("DOMContentLoaded", () => {
+    applyState("IDLE");
+    startFrameStream();
+    void pollStatus();
+});

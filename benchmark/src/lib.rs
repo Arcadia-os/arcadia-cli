@@ -4,8 +4,7 @@
 // lifecycle orchestrator, broadcaster, and the BenchmarkArgs / run_engine
 // integration point for the parent CLI.
 //
-// Integration:
-// existing CLI wires in via:
+// Integration: your existing CLI wires in via:
 //   Benchmark(benchmark::BenchmarkArgs) => benchmark::run_engine(&args)
 //
 // Node ID: read from ~/.arcadia/config.toml (same as existing code).
@@ -359,238 +358,29 @@ fn probe_gpu_drm() -> Option<GpuInfo> {
             continue;
         }
 
-        // Read VRAM — each vendor exposes this differently
-        let vram_mb = read_vram_mb(vendor_id, &device_path);
+        // Read VRAM from sysfs mem_info_vram_total (bytes, convert to MB)
+        let vram_bytes = read_sysfs_u64(&device_path.join("mem_info_vram_total"))
+            .unwrap_or(0);
+        let vram_mb = (vram_bytes / (1024 * 1024)) as u32;
 
-        // Build a hardware identity fingerprint from stable sysfs identifiers.
-        // This is what actually works on real hardware today across all vendors.
-        // TEE Integration Note: replace with vendor attestation cert once
-        // drivers expose it:
-        //   NVIDIA H100+: /sys/class/drm/renderD*/device/gpu_attestation_cert
-        //                 (requires nvidia-open-gpu-kernel-modules >= 525)
-        //   AMD MI300+:   /sys/class/drm/renderD*/device/attestation_report
-        //                 (requires amdgpu driver >= 6.1)
-        //   Intel Gaudi:  via habanalabs driver attestation ioctl
-        let identity_cert = build_gpu_identity_fingerprint(vendor_id, &device_path);
+        // Read GPU identity certificate from vendor-specific sysfs path.
+        // TEE Integration Note: the real certificate path varies by vendor:
+        //   NVIDIA: /sys/class/drm/renderD*/device/gpu_attestation_cert
+        //   AMD:    /sys/class/drm/renderD*/device/attestation_report
+        //   Intel:  /sys/class/drm/renderD*/device/gsc_version (indirect)
+        // For now we read a best-effort path and fall back to empty.
+        let cert_path = match vendor_id {
+            GPU_VENDOR_NVIDIA => device_path.join("gpu_attestation_cert"),
+            GPU_VENDOR_AMD    => device_path.join("attestation_report"),
+            GPU_VENDOR_INTEL  => device_path.join("gsc_version"),
+            _                 => continue,
+        };
+
+        let identity_cert = fs::read(&cert_path).unwrap_or_default();
 
         return Some(GpuInfo { vendor_id, vram_mb, identity_cert });
     }
 
-    None
-}
-
-/// Read GPU VRAM capacity in MB using vendor-specific sysfs paths.
-///
-/// Each vendor exposes VRAM differently on Linux:
-///   AMD:    /sys/class/drm/renderD*/device/mem_info_vram_total  (bytes)
-///   NVIDIA: /sys/class/drm/renderD*/device/resource0            (BAR0 size,
-///           approximates VRAM — actual VRAM via nvidia-smi not available
-///           in sysfs without the proprietary driver's procfs interface)
-///           Fallback: parse /proc/driver/nvidia/gpus/*/information
-///   Intel:  /sys/class/drm/renderD*/device/prelim_drm_i915_gem_memory_info
-///           or /sys/class/drm/renderD*/device/tile0/gt0/lmem0/memory_info/size
-fn read_vram_mb(vendor_id: u32, device_path: &Path) -> u32 {
-    match vendor_id {
-        GPU_VENDOR_AMD => {
-            // AMD: direct sysfs exposure in bytes
-            let bytes = read_sysfs_u64(&device_path.join("mem_info_vram_total"))
-                .unwrap_or(0);
-            (bytes / (1024 * 1024)) as u32
-        }
-
-        GPU_VENDOR_NVIDIA => {
-            // NVIDIA: try /proc/driver/nvidia/gpus/*/information first
-            // This is available with both open and proprietary drivers
-            if let Some(mb) = read_nvidia_vram_proc() {
-                return mb;
-            }
-            // Fallback: BAR0 resource size approximates VRAM on discrete GPUs
-            // BAR0 is the primary memory-mapped IO region — on discrete NVIDIA
-            // GPUs it maps directly to framebuffer memory
-            let bar0_size = read_sysfs_u64(&device_path.join("resource0_size"))
-                .or_else(|| {
-                    // resource0_size may not exist; parse resource file instead
-                    read_nvidia_bar0_from_resource(&device_path.join("resource"))
-                })
-                .unwrap_or(0);
-            (bar0_size / (1024 * 1024)) as u32
-        }
-
-        GPU_VENDOR_INTEL => {
-            // Intel discrete (Arc / Ponte Vecchio): lmem (local memory) size
-            // Path varies by driver generation
-            let lmem_paths = [
-                device_path.join("tile0/gt0/lmem0/memory_info/size"),
-                device_path.join("prelim_drm_i915_gem_memory_info"),
-            ];
-            for path in &lmem_paths {
-                if let Some(bytes) = read_sysfs_u64(path) {
-                    return (bytes / (1024 * 1024)) as u32;
-                }
-            }
-            // Intel integrated: no dedicated VRAM — report 0
-            0
-        }
-
-        _ => 0,
-    }
-}
-
-/// Read NVIDIA VRAM from /proc/driver/nvidia/gpus/*/information.
-/// This file is populated by the NVIDIA kernel module (both open and
-/// proprietary) and contains "Video Memory: XXXXX MiB" entries.
-fn read_nvidia_vram_proc() -> Option<u32> {
-    let nvidia_gpus = Path::new("/proc/driver/nvidia/gpus");
-    if !nvidia_gpus.exists() {
-        return None;
-    }
-
-    for entry in fs::read_dir(nvidia_gpus).ok()?.flatten() {
-        let info_path = entry.path().join("information");
-        if let Ok(content) = fs::read_to_string(&info_path) {
-            for line in content.lines() {
-                // Line format: "Video Memory: 81920 MiB"
-                if line.starts_with("Video Memory:") {
-                    let parts: Vec<&str> = line.split_whitespace().collect();
-                    if parts.len() >= 3 {
-                        if let Ok(mb) = parts[2].parse::<u32>() {
-                            return Some(mb);
-                        }
-                    }
-                }
-            }
-        }
-    }
-    None
-}
-
-/// Parse BAR0 size from the PCI resource file for NVIDIA VRAM approximation.
-/// The resource file has one line per BAR: "start end flags"
-/// BAR0 is the first line.
-fn read_nvidia_bar0_from_resource(resource_path: &Path) -> Option<u64> {
-    let content = fs::read_to_string(resource_path).ok()?;
-    let first_line = content.lines().next()?;
-    let parts: Vec<&str> = first_line.split_whitespace().collect();
-    if parts.len() >= 2 {
-        let start = u64::from_str_radix(parts[0].trim_start_matches("0x"), 16).ok()?;
-        let end   = u64::from_str_radix(parts[1].trim_start_matches("0x"), 16).ok()?;
-        if end > start {
-            return Some(end - start + 1);
-        }
-    }
-    None
-}
-
-/// Build a stable hardware identity fingerprint from sysfs identifiers.
-///
-/// Uses identifiers that are guaranteed to exist on all vendors via the
-/// standard PCI sysfs interface, producing a stable per-device fingerprint:
-///   - vendor      (e.g. 0x10de for NVIDIA)
-///   - device      (PCI device ID — unique per GPU model)
-///   - subsystem_vendor + subsystem_device (board manufacturer ID)
-///   - Driver version where available (adds software stack context)
-///   - VRAM size (physical characteristic, stable per device)
-///
-/// The fingerprint is SHA-256 hashed to produce a fixed 32-byte identity
-/// that fits in the gpu_identity_cert buffer and is stable across reboots.
-///
-/// This is NOT a cryptographic attestation — it is a hardware fingerprint.
-/// It tells the enclave "this is a specific physical GPU" but does not prove
-/// the GPU is unmodified. Real attestation requires vendor SDK support noted
-/// in the TEE Integration Notes above.
-fn build_gpu_identity_fingerprint(vendor_id: u32, device_path: &Path) -> Vec<u8> {
-    let mut components: Vec<String> = Vec::new();
-
-    // PCI vendor ID
-    components.push(format!("vendor:{:04x}", vendor_id));
-
-    // PCI device ID (unique per GPU model/SKU)
-    if let Some(device_id) = read_sysfs_hex(&device_path.join("device")) {
-        components.push(format!("device:{:04x}", device_id));
-    }
-
-    // Subsystem vendor + device (board partner / OEM identifier)
-    if let Some(ss_vendor) = read_sysfs_hex(&device_path.join("subsystem_vendor")) {
-        components.push(format!("ss_vendor:{:04x}", ss_vendor));
-    }
-    if let Some(ss_device) = read_sysfs_hex(&device_path.join("subsystem_device")) {
-        components.push(format!("ss_device:{:04x}", ss_device));
-    }
-
-    // PCI slot address — stable per physical slot on the motherboard
-    if let Ok(link) = std::fs::read_link(device_path) {
-        if let Some(slot) = link.file_name() {
-            components.push(format!("slot:{}", slot.to_string_lossy()));
-        }
-    }
-
-    // Vendor-specific stable identifiers
-    match vendor_id {
-        GPU_VENDOR_NVIDIA => {
-            // NVIDIA GPU UUID from /proc/driver/nvidia/gpus/*/information
-            // Format: "GPU UUID: GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-            if let Some(uuid) = read_nvidia_gpu_uuid() {
-                components.push(format!("gpu_uuid:{}", uuid));
-            }
-            // Driver version
-            if let Ok(ver) = fs::read_to_string("/proc/driver/nvidia/version") {
-                if let Some(line) = ver.lines().next() {
-                    components.push(format!("driver:{}", line.trim()));
-                }
-            }
-        }
-        GPU_VENDOR_AMD => {
-            // AMD unique chip ID from sysfs
-            if let Ok(uid) = fs::read_to_string(&device_path.join("unique_id")) {
-                components.push(format!("unique_id:{}", uid.trim()));
-            }
-            // AMD serial number if exposed
-            if let Ok(serial) = fs::read_to_string(&device_path.join("serial_number")) {
-                let s = serial.trim();
-                if !s.is_empty() && s != "0x0000000000000000" {
-                    components.push(format!("serial:{}", s));
-                }
-            }
-        }
-        GPU_VENDOR_INTEL => {
-            // Intel GT driver version
-            if let Ok(ver) = fs::read_to_string(&device_path.join("drm_driver_version")) {
-                components.push(format!("drm_ver:{}", ver.trim()));
-            }
-        }
-        _ => {}
-    }
-
-    // SHA-256 hash the combined components into a fixed 32-byte fingerprint
-    use sha2::{Digest, Sha256};
-    let combined = components.join("|");
-    let hash = Sha256::digest(combined.as_bytes());
-
-    // Return as 64 bytes (hash repeated twice) to fill the cert buffer
-    // meaningfully — the enclave checks for non-zero content
-    let mut result = Vec::with_capacity(64);
-    result.extend_from_slice(&hash);
-    result.extend_from_slice(&hash);
-    result
-}
-
-/// Read NVIDIA GPU UUID from /proc/driver/nvidia/gpus/*/information.
-/// Format: "GPU UUID: GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
-fn read_nvidia_gpu_uuid() -> Option<String> {
-    let nvidia_gpus = Path::new("/proc/driver/nvidia/gpus");
-    if !nvidia_gpus.exists() {
-        return None;
-    }
-    for entry in fs::read_dir(nvidia_gpus).ok()?.flatten() {
-        let info_path = entry.path().join("information");
-        if let Ok(content) = fs::read_to_string(&info_path) {
-            for line in content.lines() {
-                if line.starts_with("GPU UUID:") {
-                    return Some(line.split_whitespace().last()?.to_string());
-                }
-            }
-        }
-    }
     None
 }
 

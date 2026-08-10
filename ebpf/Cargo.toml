@@ -1,0 +1,27 @@
+[package]
+name = "arcadia-ebpf"
+version = "0.1.0"
+edition = "2021"
+
+# ── Userspace side (normal compilation) ──────────────────────────────────────
+# The XDP BPF program (src/xdp.rs) is compiled separately using aya-build
+# with the bpfel-unknown-none target and embedded into the userspace binary
+# as bytes via include_bytes!().
+#
+# To build the BPF side on your machine:
+#   cargo install bpf-linker
+#   cargo xtask build-ebpf  (or: cargo build --target bpfel-unknown-none -p arcadia-ebpf-xdp)
+#
+# The pre-compiled BPF bytecode is committed to the repo so the full
+# workspace builds without requiring bpf-linker on every machine.
+
+[dependencies]
+hickory-resolver = { workspace = true }
+nix              = { workspace = true }
+tokio            = { workspace = true }
+log              = { workspace = true }
+serde            = { workspace = true }
+serde_json       = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
