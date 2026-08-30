@@ -12,8 +12,10 @@
 //   4. Maintain process health state accessible to the panel
 //
 // Supervised processes (in startup order):
-//   1. arcadia-dashboard  — DRM/KMS display process (if display hardware present)
-//   2. arcadia-panel    — Web control panel (always)
+//   1. arcadia-dashboard    — DRM/KMS display process (if display hardware present)
+//   2. arcadia-panel        — Web control panel (always)
+//   3. arcadia-init         — KVM hardware isolation manager
+//   4. arcadia-orchestrator — Web3 API Gateway and Job Router
 //
 // As PID 1, this process is responsible for reaping all zombie processes
 // on the system, not just its own children. The reap_zombies() loop
@@ -138,9 +140,7 @@ fn build_process_defs(bin_dir: &Path, arcadia_path: &Path) -> Vec<ProcessDef> {
     let arcadia_str = arcadia_path.to_string_lossy().to_string();
 
     vec![
-        // 1. Dashboard — owns the compositor, renders to DRM or virtual fb,
-        // serves frames over Unix socket to the panel.
-        // Starts first so the panel can connect to the frame socket on startup.
+        // 1. Dashboard (Partner 3) — owns the compositor, renders to DRM or virtual fb
         ProcessDef {
             name:    "arcadia-dashboard".to_string(),
             bin:     bin_dir.join("arcadia-dashboard"),
@@ -149,12 +149,30 @@ fn build_process_defs(bin_dir: &Path, arcadia_path: &Path) -> Vec<ProcessDef> {
             restart: true,
         },
 
-        // 2. Web control panel — axum HTTPS server, serves operator UI,
-        // streams frames from dashboard via WebSocket.
+        // 2. Web control panel (Partner 3) — axum HTTPS server, serves operator UI
         ProcessDef {
             name:    "arcadia-panel".to_string(),
             bin:     bin_dir.join("arcadia-panel"),
             args:    vec!["--arcadia-path".to_string(), arcadia_str],
+            env:     vec![],
+            restart: true,
+        },
+
+        // 3. KVM Enclave Manager (Partner 2) — manages hardware isolation
+        // The --userspace flag ensures crashes do not hard reboot the local dev machine.
+        ProcessDef {
+            name:    "arcadia-init".to_string(),
+            bin:     bin_dir.join("arcadia-init"),
+            args:    vec!["--userspace".to_string()],
+            env:     vec![],
+            restart: true,
+        },
+
+        // 4. Web3 Orchestrator (Your Code) — API Gateway and Job Router
+        ProcessDef {
+            name:    "arcadia-orchestrator".to_string(),
+            bin:     bin_dir.join("arcadia-orchestrator"),
+            args:    vec![],
             env:     vec![],
             restart: true,
         },
