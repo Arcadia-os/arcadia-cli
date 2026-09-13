@@ -9,6 +9,7 @@ members = [
     "enclave",
     "display",
     "panel",
+    "panel-tauri",
     "ebpf",
     "dashboard",
 ]

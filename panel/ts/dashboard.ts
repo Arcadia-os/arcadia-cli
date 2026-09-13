@@ -551,9 +551,56 @@ function showStatus(text: string, type: "success" | "error"): void {
     }, 5000);
 }
 
-// ── Init ──────────────────────────────────────────────────────────────────────
+// ── Login Page ────────────────────────────────────────────────────────────────
 
+function initLoginPage(): void {
+    const challengeForm = document.getElementById('challenge-form');
+    if (!(challengeForm instanceof HTMLFormElement)) return;
+
+    challengeForm.addEventListener('submit', async (e: Event): Promise<void> => {
+        e.preventDefault();
+
+        const pkInput = document.getElementById('public_key');
+        if (!(pkInput instanceof HTMLInputElement)) return;
+        const pk = pkInput.value.trim();
+
+        const resp = await fetch('/login/challenge', {
+            method:      'POST',
+            headers:     { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body:        'public_key=' + encodeURIComponent(pk),
+            credentials: 'same-origin',
+        });
+
+        if (!resp.ok) {
+            showStatus('Error: ' + await resp.text(), 'error');
+            return;
+        }
+
+        const data = await resp.json() as unknown;
+        if (typeof data !== 'object' || data === null) return;
+        const d = data as Record<string, unknown>;
+        const challenge = d['challenge'];
+        if (typeof challenge !== 'string') return;
+
+        const step1 = document.getElementById('step-1');
+        const step2 = document.getElementById('step-2');
+        const cliCommand = document.getElementById('cli-command');
+        const challengeInput = document.getElementById('challenge-input');
+
+        if (step1 instanceof HTMLElement) step1.classList.add('hidden');
+        if (step2 instanceof HTMLElement) step2.classList.remove('hidden');
+        if (cliCommand instanceof HTMLElement) {
+            cliCommand.textContent = 'arcadia-cli sign-challenge ' + challenge;
+        }
+        if (challengeInput instanceof HTMLInputElement) {
+            challengeInput.value = challenge;
+        }
+    });
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", (): void => {
+    initLoginPage();
     applyState("IDLE");
     startFrameStream();
     void pollStatus();

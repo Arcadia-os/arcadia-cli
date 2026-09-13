@@ -1,0 +1,12 @@
+# Arcadia OS — Tauri (arcadia-yield-dashboard) runtime dependencies
+#
+# Tauri on Linux wraps WebKitGTK, not a bundled browser engine — these
+# are the actual runtime libraries the compiled .deb needs present on
+# the target system. Debian's own package resolution will pull most of
+# these transitively as .deb dependencies, but listing them explicitly
+# here means live-build stages them into the base image rather than
+# requiring network access to apt at first boot.
+libwebkit2gtk-4.1-0
+libgtk-3-0
+librsvg2-2
+libayatana-appindicator3-1

@@ -1,0 +1,21 @@
+# Arcadia OS — desktop session packages
+#
+# Normal desktop session, not a locked-down kiosk: the user can open
+# other apps (terminal, file manager, browser) alongside the Yield
+# Dashboard. Minimal, lightweight set — Sway rather than a full DE,
+# matching the "don't waste weeks building a compositor from scratch"
+# brief and keeping resource overhead low since cgroups elsewhere are
+# already budgeting CPU/memory for the enclave's benefit.
+
+sway
+waybar
+foot
+fuzzel
+greetd
+greetd-tuigreet
+pipewire
+pipewire-pulse
+wireplumber
+xdg-desktop-portal-wlr
+polkit
+pcmanfm

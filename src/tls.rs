@@ -26,9 +26,22 @@ use sha2::{Digest, Sha256};
 ///
 /// Returns the SHA-256 fingerprint of the certificate in colon-separated
 /// hex format (e.g. "A3:F2:9B:44:...") for display to the operator.
+/// Path to the generated TLS private key. Exposed so callers (e.g.
+/// main.rs's post-init ownership handoff) don't have to duplicate the
+/// filename and risk it drifting from what generate_tls_cert actually
+/// writes.
+pub fn key_path(arcadia_path: &Path) -> std::path::PathBuf {
+    arcadia_path.join("tls.key")
+}
+
+/// Path to the generated TLS certificate. See `key_path`.
+pub fn cert_path(arcadia_path: &Path) -> std::path::PathBuf {
+    arcadia_path.join("tls.cert")
+}
+
 pub fn generate_tls_cert(arcadia_path: &Path) -> Result<String, Box<dyn std::error::Error>> {
-    let cert_path = arcadia_path.join("tls.cert");
-    let key_path  = arcadia_path.join("tls.key");
+    let cert_path = cert_path(arcadia_path);
+    let key_path  = key_path(arcadia_path);
 
     // If cert already exists, return its fingerprint without regenerating.
     // This allows re-running init for other identity operations without

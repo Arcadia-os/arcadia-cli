@@ -17,9 +17,9 @@
 //   ACTIVE    — node executing a task (substates: Executing, Verifying, Settling)
 // ============================================================================
 
+pub mod frame_server;
 pub mod widgets;
 
-use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
@@ -27,15 +27,7 @@ use std::time::{Duration, Instant};
 use arcadia_display::{Color, Compositor, Rect, Surface};
 use serde::{Deserialize, Serialize};
 
-// ── Frame Socket Path ─────────────────────────────────────────────────────────
-
-/// Unix socket path for frame capture requests from the panel.
-pub const FRAME_SOCKET_PATH: &str = "/tmp/arcadia-frame.sock";
-
-/// Frame socket protocol:
-///   Panel sends:     0x01 (FRAME_REQUEST, 1 byte)
-///   Dashboard sends: [width: u32 LE][height: u32 LE][ARGB pixels]
-pub const FRAME_REQUEST_BYTE: u8 = 0x01;
+use frame_server::{Frame, FrameBroadcaster};
 
 // ── Lend Compute State Machine ────────────────────────────────────────────────
 
@@ -181,19 +173,35 @@ pub struct DashboardManager {
     compositor:      Compositor,
     arcadia_path:    PathBuf,
     last_score_load: Instant,
+    /// Publishes each rendered frame for frame_server::run_frame_server to
+    /// stream to the panel. No lock is shared with the socket-accept loop
+    /// (Method C — see frame_server.rs for the full rationale).
+    frame_tx:        FrameBroadcaster,
 }
 
 impl DashboardManager {
     /// Initialise the dashboard — load initial state, set up compositor.
-    pub fn init(arcadia_path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
+    /// Returns the manager plus the receiver end of the frame channel,
+    /// which the caller hands to `frame_server::run_frame_server`.
+    pub fn init(
+        arcadia_path: &Path,
+    ) -> Result<(Self, tokio::sync::watch::Receiver<Arc<Frame>>), Box<dyn std::error::Error>> {
         let compositor = Compositor::init()?;
         let state      = Arc::new(RwLock::new(DashboardState::default()));
+
+        let (w, h) = (compositor.width, compositor.height);
+        let (frame_tx, frame_rx) = FrameBroadcaster::new(Frame {
+            width:  w,
+            height: h,
+            pixels: vec![0u8; (w * h * 4) as usize],
+        });
 
         let mut manager = Self {
             state,
             compositor,
             arcadia_path: arcadia_path.to_path_buf(),
             last_score_load: Instant::now() - Duration::from_secs(60),
+            frame_tx,
         };
 
         // Load node ID
@@ -205,7 +213,7 @@ impl DashboardManager {
         // Build the initial surface layout
         manager.setup_surfaces()?;
 
-        Ok(manager)
+        Ok((manager, frame_rx))
     }
 
     /// Main render loop — call this in a tokio task.
@@ -219,8 +227,12 @@ impl DashboardManager {
             }
 
             // Render current state
-            if let Err(e) = self.render_frame() {
-                log::warn!("[dashboard] Render error: {}", e);
+            match self.render_frame() {
+                Ok(()) => {
+                    let (w, h, pixels) = self.capture_frame();
+                    self.frame_tx.publish(Frame { width: w, height: h, pixels });
+                }
+                Err(e) => log::warn!("[dashboard] Render error: {}", e),
             }
 
             // ~10fps — enough for smooth state transitions
@@ -381,62 +393,8 @@ impl DashboardManager {
     }
 }
 
-// ── Frame Socket Server ───────────────────────────────────────────────────────
-
-/// Start the Unix socket server that serves frames to the panel.
-/// Runs as a background tokio task alongside the render loop.
-pub async fn run_frame_server(
-    state:     Arc<RwLock<DashboardState>>,
-    get_frame: impl Fn() -> (u32, u32, Vec<u8>) + Send + Sync + 'static,
-) {
-    // Remove stale socket file
-    let _ = std::fs::remove_file(FRAME_SOCKET_PATH);
-
-    let listener = match UnixListener::bind(FRAME_SOCKET_PATH) {
-        Ok(l)  => l,
-        Err(e) => {
-            log::error!("[dashboard] Failed to bind frame socket: {}", e);
-            return;
-        }
-    };
-
-    // Set permissions so panel process can connect
-    let _ = std::fs::set_permissions(
-        FRAME_SOCKET_PATH,
-        std::os::unix::fs::PermissionsExt::from_mode(0o660),
-    );
-
-    log::info!("[dashboard] Frame socket listening at {}", FRAME_SOCKET_PATH);
-
-    let get_frame = Arc::new(get_frame);
-
-    loop {
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                use std::io::{Read, Write};
-
-                let get_frame = Arc::clone(&get_frame);
-                std::thread::spawn(move || {
-                    let mut buf = [0u8; 1];
-                    while stream.read_exact(&mut buf).is_ok() {
-                        if buf[0] == FRAME_REQUEST_BYTE {
-                            let (w, h, pixels) = get_frame();
-
-                            // Send: [width: u32 LE][height: u32 LE][pixels]
-                            let _ = stream.write_all(&w.to_le_bytes());
-                            let _ = stream.write_all(&h.to_le_bytes());
-                            let _ = stream.write_all(&pixels);
-                        }
-                    }
-                });
-            }
-            Err(e) => {
-                log::warn!("[dashboard] Frame socket accept error: {}", e);
-                tokio::time::sleep(Duration::from_millis(100)).await;
-            }
-        }
-    }
-}
+// Frame socket server implementation now lives in frame_server.rs —
+// see that module for the watch-channel streaming + SO_PEERCRED hardening.
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
@@ -487,11 +445,15 @@ mod tests {
     }
 
     fn make_test_manager() -> DashboardManager {
+        let (frame_tx, _frame_rx) = FrameBroadcaster::new(Frame {
+            width: 100, height: 100, pixels: vec![0u8; 100 * 100 * 4],
+        });
         DashboardManager {
             state:           Arc::new(RwLock::new(DashboardState::default())),
             compositor:      Compositor::new_for_test(100, 100),
             arcadia_path:    PathBuf::from("/tmp"),
             last_score_load: Instant::now(),
+            frame_tx,
         }
     }
 

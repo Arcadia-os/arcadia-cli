@@ -23,11 +23,41 @@
 // ============================================================================
 
 extern crate libc;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+// ── Service User Identities ───────────────────────────────────────────────────
+//
+// Dashboard and panel are given distinct, dedicated UIDs/GIDs rather than
+// both inheriting PID 1's identity. This is a Ring-3-to-Ring-3 isolation
+// boundary, not a defense against physical/hardware access (that's what
+// the TEE enclave boundary is for) — it exists so that if the
+// network-facing panel process is ever compromised, that compromise does
+// not automatically inherit access to everything else running on the box,
+// including the dashboard frame socket.
+//
+// TODO(partner1): these UIDs/GIDs must be created as real system users in
+// the Debian live-build image (sysusers.d or useradd), with a shared
+// "arcadia-frame" group (GID 990) for the frame socket's 0660 file mode.
+// See packaging/tmpfiles.d/arcadia.conf for the /run/arcadia/ provisioning
+// this also depends on. Values here are the source of truth for the
+// convention — if they change, the image build must match.
+pub(crate) const DASHBOARD_UID: u32 = 991;
+pub(crate) const DASHBOARD_GID: u32 = 991;
+pub(crate) const PANEL_UID:     u32 = 992;
+pub(crate) const PANEL_GID:     u32 = 992;
+
+/// Env var read by arcadia-dashboard's frame_server module — see
+/// dashboard/src/frame_server.rs::ALLOWED_FRAME_UIDS_ENV. Kept in sync
+/// with that constant manually since dashboard and the supervisor binary
+/// don't share a crate; a mismatch here fails closed (frame socket denies
+/// everyone) rather than open, so this is safe to get wrong in the worst
+/// case, just not silently insecure.
+const ALLOWED_FRAME_UIDS_ENV: &str = "ARCADIA_ALLOWED_FRAME_UIDS";
 
 // ── Process Definitions ───────────────────────────────────────────────────────
 
@@ -44,6 +74,12 @@ pub struct ProcessDef {
     pub env:     Vec<(String, String)>,
     /// Whether to restart on crash (false = optional process)
     pub restart: bool,
+    /// UID to run this process as. `None` = inherit supervisor's identity
+    /// (PID 1 / root) — should only be `None` for processes that
+    /// genuinely need it; dashboard and panel always set this.
+    pub uid:     Option<u32>,
+    /// GID to run this process as. See `uid`.
+    pub gid:     Option<u32>,
 }
 
 /// Runtime state of a supervised process.
@@ -145,8 +181,16 @@ fn build_process_defs(bin_dir: &Path, arcadia_path: &Path) -> Vec<ProcessDef> {
             name:    "arcadia-dashboard".to_string(),
             bin:     bin_dir.join("arcadia-dashboard"),
             args:    vec!["--arcadia-path".to_string(), arcadia_str.clone()],
-            env:     vec![],
+            // Tell dashboard's frame_server which UID(s) are allowed to
+            // connect to the frame socket. Panel is currently the only
+            // legitimate caller. JSON parsed by frame_server::load_allowed_uids.
+            env:     vec![(
+                ALLOWED_FRAME_UIDS_ENV.to_string(),
+                format!(r#"[{{"name":"panel","uid":{}}}]"#, PANEL_UID),
+            )],
             restart: true,
+            uid:     Some(DASHBOARD_UID),
+            gid:     Some(DASHBOARD_GID),
         },
 
         // 2. Web control panel (Partner 3) — axum HTTPS server, serves operator UI
@@ -156,6 +200,8 @@ fn build_process_defs(bin_dir: &Path, arcadia_path: &Path) -> Vec<ProcessDef> {
             args:    vec!["--arcadia-path".to_string(), arcadia_str],
             env:     vec![],
             restart: true,
+            uid:     Some(PANEL_UID),
+            gid:     Some(PANEL_GID),
         },
 
         // 3. KVM Enclave Manager (Partner 2) — manages hardware isolation
@@ -198,6 +244,17 @@ fn spawn_process(state: &mut ProcessState) {
 
     for (key, val) in &state.def.env {
         cmd.env(key, val);
+    }
+
+    // Drop to the process's dedicated service identity before exec, rather
+    // than letting it inherit the supervisor's own (root, as PID 1)
+    // privilege. Order matters: set gid before uid — dropping uid first
+    // would remove the permission needed to still change gid.
+    if let Some(gid) = state.def.gid {
+        cmd.gid(gid);
+    }
+    if let Some(uid) = state.def.uid {
+        cmd.uid(uid);
     }
 
     match cmd.spawn() {
@@ -421,6 +478,8 @@ mod tests {
                 args:    vec![],
                 env:     vec![],
                 restart: true,
+                uid:     None,
+                gid:     None,
             },
             child:         None,
             restart_count: 0,
@@ -438,6 +497,8 @@ mod tests {
                 args:    vec![],
                 env:     vec![],
                 restart: true,
+                uid:     None,
+                gid:     None,
             },
             child:         None,
             restart_count: count,
@@ -459,6 +520,8 @@ mod tests {
                 args:    vec![],
                 env:     vec![],
                 restart: true,
+                uid:     None,
+                gid:     None,
             },
             child:         None,
             restart_count: 100,

@@ -86,15 +86,48 @@ fn main() {
     }
 }
 
+// ── Ownership handoff ─────────────────────────────────────────────────────────
+
+/// chown a file to arcadia-panel's dedicated UID/GID (see supervisor.rs).
+/// Requires root (or CAP_CHOWN) to succeed — returns an error otherwise,
+/// which callers log and continue past rather than treat as fatal (see
+/// call site in handle_init for the reasoning).
+fn chown_to_panel(path: &Path) -> std::io::Result<()> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let c_path = CString::new(path.as_os_str().as_bytes())
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+
+    // SAFETY: c_path is a valid, NUL-terminated C string for the lifetime
+    // of this call; libc::chown does not retain the pointer afterward.
+    let ret = unsafe {
+        libc::chown(c_path.as_ptr(), supervisor::PANEL_UID, supervisor::PANEL_GID)
+    };
+
+    if ret == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 // ── Init ──────────────────────────────────────────────────────────────────────
 
 fn handle_init(arcadia_path: &Path) {
     println!("{}", style("Initializing Secure Arcadia Node...").cyan().bold());
     log::info!("Starting node initialization sequence.");
 
-    // 1. Enforce secure directory permissions
+    // 1. Enforce secure directory permissions.
+    // 0711: owner (root) has full rwx; everyone else gets execute-only,
+    // i.e. they can open a file inside if they already know its exact
+    // name, but cannot list the directory's contents. This is what lets
+    // arcadia-panel (a distinct, unprivileged UID — see supervisor.rs)
+    // open identity.key/tls.key/tls.cert by path after step 7 chowns
+    // those specific files to it, without granting arcadia-panel (or
+    // anything else) the ability to enumerate what else lives here.
     let mut perms = std::fs::metadata(arcadia_path).unwrap().permissions();
-    perms.set_mode(0o700);
+    perms.set_mode(0o711);
     std::fs::set_permissions(arcadia_path, perms).unwrap();
 
     // 2. Generate cryptographic identity
@@ -140,6 +173,33 @@ fn handle_init(arcadia_path: &Path) {
     // 6. Generate TLS certificate for the web control panel
     let fingerprint = tls::generate_tls_cert(arcadia_path)
         .expect("Failed to generate TLS certificate");
+
+    // 7. Hand ownership of everything the panel process needs to read at
+    // runtime — identity.key (signs login challenges), tls.key/tls.cert
+    // (serves HTTPS) — over to arcadia-panel's own dedicated UID/GID.
+    //
+    // This only matters (and is only possible) when init runs as root,
+    // which is the expected case: interactively by an operator, or as a
+    // Calamares install-time job. If init is ever run as a plain
+    // unprivileged user, chown will fail — we log and continue rather
+    // than aborting the whole init sequence, since the identity/config
+    // itself is still valid; only the ownership handoff didn't happen,
+    // which the operator can redo manually once running as root.
+    //
+    // Without this, the 0400/owner-root files above are unreadable to
+    // arcadia-panel once it runs under its own UID (see supervisor.rs) —
+    // the panel process would fail to start entirely.
+    for secret_file in [&private_key_file, &tls::key_path(arcadia_path), &tls::cert_path(arcadia_path)] {
+        if let Err(e) = chown_to_panel(secret_file) {
+            log::warn!(
+                "Could not chown {:?} to arcadia-panel (uid {}): {}. \
+                 If init was not run as root, re-run it as root, or manually: \
+                 chown {}:{} {:?}",
+                secret_file, supervisor::PANEL_UID, e,
+                supervisor::PANEL_UID, supervisor::PANEL_GID, secret_file
+            );
+        }
+    }
 
     println!("{} Public configuration secured at {:?}", style("SUCCESS:").green(), config_file);
     println!("{} Private key isolated and locked at {:?}", style("SECURED:").magenta(), private_key_file);

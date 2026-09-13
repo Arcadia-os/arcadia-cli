@@ -14,8 +14,8 @@
         "noUnusedParameters":           true,
         "useUnknownInCatchVariables":   true,
         "ignoreDeprecations":           "6.0",
-        "module":                       "None",
-        "outFile":                      "../static/dashboard.js",
+        "module":                       "es2020",
+        //"outFile":                      "../static/dashboard.js",
         "removeComments":               false,
         "sourceMap":                    false
     },

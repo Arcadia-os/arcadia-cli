@@ -1,0 +1,28 @@
+[package]
+name = "arcadia-yield-dashboard"
+version = "0.1.0"
+edition = "2021"
+description = "Native desktop shell for the Arcadia web control panel (thin Tauri wrap)."
+
+# NOTE(assumption, flagged for review): bundle identifier below is a
+# placeholder ("io.arcadiaos.dashboard") — replace if you've already
+# reserved a different reverse-DNS identifier for distribution.
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Intentionally NOT depending on arcadia-panel: this crate is a thin
+# window shell only. It loads panel's existing HTTPS endpoint exactly as
+# a browser would — no shared code, no native IPC bridge, no duplicate
+# implementation of panel's auth/session logic. See src/main.rs for the
+# full rationale (this was a deliberate zero-trust auditability choice,
+# not just the fastest option under deadline pressure).
+
+[[bin]]
+name = "arcadia-yield-dashboard"
+path = "src/main.rs"

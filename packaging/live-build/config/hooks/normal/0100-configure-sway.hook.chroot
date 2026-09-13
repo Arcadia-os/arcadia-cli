@@ -1,0 +1,32 @@
+#!/bin/sh
+# Arcadia OS — 0100-configure-sway.hook.chroot
+#
+# Enables the desktop session (greetd -> Sway) and ensures the human
+# installer's user account can actually use the seat (GPU, input
+# devices) that Sway needs.
+#
+# Deliberately does NOT touch arcadia-dashboard/arcadia-panel service
+# accounts or the arcadia-frame group — those are provisioned
+# separately (see supervisor.rs UID/GID constants and
+# packaging/tmpfiles.d/arcadia.conf) and the human desktop user must
+# never be added to arcadia-frame. The desktop user reaches the
+# dashboard the same way a remote browser would: as a normal panel
+# client going through wallet-signature login, not via any elevated
+# local access to the frame socket or panel's identity/TLS material.
+
+set -e
+
+systemctl enable greetd.service
+
+# The human user created by Calamares needs to be in these groups to
+# actually drive a Wayland session (GPU access, input devices, seat
+# management via seatd/logind).
+FIRST_USER="$(getent passwd 1000 | cut -d: -f1 || true)"
+
+if [ -n "$FIRST_USER" ]; then
+    usermod -aG video,input,seat "$FIRST_USER" || true
+else
+    echo "[arcadia] No UID 1000 user found at image-build time — group" \
+         "membership must be applied by the Calamares postinstall step" \
+         "instead, once the real installer account exists."
+fi

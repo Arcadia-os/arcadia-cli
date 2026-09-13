@@ -1,0 +1,46 @@
+/* Arcadia OS — waybar theme
+ * Parrot OS-style dark: near-black background, muted grey text,
+ * cyan-green accent for active/highlighted elements.
+ */
+
+* {
+    font-family: "JetBrainsMono Nerd Font", monospace;
+    font-size: 13px;
+    border: none;
+    border-radius: 0;
+}
+
+window#waybar {
+    background-color: #0d0f10;
+    color: #c7ccd1;
+}
+
+#workspaces button {
+    padding: 0 10px;
+    background-color: transparent;
+    color: #8a8f93;
+}
+
+#workspaces button.focused {
+    background-color: #16181a;
+    color: #00c896;
+    border-bottom: 2px solid #00c896;
+}
+
+#clock,
+#cpu,
+#memory,
+#network,
+#pulseaudio,
+#tray {
+    padding: 0 10px;
+    color: #c7ccd1;
+}
+
+#network.disconnected {
+    color: #e05561;
+}
+
+#cpu, #memory {
+    color: #8ad1c2;
+}

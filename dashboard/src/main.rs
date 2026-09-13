@@ -4,9 +4,8 @@
 // ============================================================================
 
 use std::path::PathBuf;
-use std::sync::{Arc, RwLock};
 use clap::Parser;
-use arcadia_dashboard::{DashboardManager, DashboardState, run_frame_server};
+use arcadia_dashboard::{DashboardManager, frame_server};
 
 #[derive(Parser)]
 #[command(name = "arcadia-dashboard")]
@@ -26,8 +25,11 @@ async fn main() {
         PathBuf::from(home).join(".arcadia")
     });
 
-    // Initialise dashboard manager
-    let mut manager = match DashboardManager::init(&arcadia_path) {
+    // Initialise dashboard manager. This also returns the receiving end of
+    // the frame-broadcast channel — the manager holds the sender and
+    // publishes into it once per render, the frame server only ever reads
+    // the latest value out. No lock shared between the two (Method C).
+    let (mut manager, frame_rx) = match DashboardManager::init(&arcadia_path) {
         Ok(m)  => m,
         Err(e) => {
             eprintln!("[arcadia-dashboard] Fatal: {}", e);
@@ -35,20 +37,15 @@ async fn main() {
         }
     };
 
-    let state = Arc::clone(&manager.state);
-
-    // Spawn the frame socket server as a background task
-    // Panel connects here to capture frames for WebSocket streaming
+    // Spawn the frame socket server as a background task.
+    // Panel connects here to capture real frames for WebSocket streaming.
+    // Access is gated by SO_PEERCRED against ARCADIA_ALLOWED_FRAME_UIDS,
+    // set by the supervisor at process start — see frame_server.rs.
     tokio::spawn(async move {
-        // The frame capture closure reads from the compositor
-        // TEE Integration Note: in production, the manager owns the compositor
-        // and the frame server calls manager.capture_frame(). For now we
-        // return a placeholder frame since the compositor is not Arc-wrapped.
-        run_frame_server(state, || {
-            (1920, 1080, vec![0u8; 1920 * 1080 * 4])
-        }).await;
+        frame_server::run_frame_server(frame_rx).await;
     });
 
-    // Run the render loop (blocks forever)
+    // Run the render loop (blocks forever). Publishes a frame into the
+    // broadcaster after every successful render.
     manager.run_render_loop().await;
 }

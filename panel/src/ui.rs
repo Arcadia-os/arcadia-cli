@@ -104,9 +104,10 @@ pub fn login_page(node_id: &str) -> Markup {
         }
 
         // JavaScript for the two-step login flow
-        script {
-            (maud::PreEscaped(LOGIN_SCRIPT))
-        }
+        //script {
+          //  (maud::PreEscaped(LOGIN_SCRIPT))
+        //}
+        script src="/static/dashboard.js" {}
     })
 }
 
@@ -494,7 +495,7 @@ code { color:var(--accent); }
     .topbar { flex-direction:column; gap:10px; }
 }
 "#;
-
+/*
 const LOGIN_SCRIPT: &str = r#"
 document.getElementById('challenge-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -521,7 +522,7 @@ document.getElementById('challenge-form').addEventListener('submit', async (e) =
     document.getElementById('challenge-input').value = challenge;
 });
 "#;
-
+*/
 const DASHBOARD_SCRIPT: &str = include_str!("../static/dashboard.js");
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
