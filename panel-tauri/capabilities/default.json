@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Default capability for Arcadia Industrial OS Shell",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

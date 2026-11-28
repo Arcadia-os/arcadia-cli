@@ -212,6 +212,8 @@ fn build_process_defs(bin_dir: &Path, arcadia_path: &Path) -> Vec<ProcessDef> {
             args:    vec!["--userspace".to_string()],
             env:     vec![],
             restart: true,
+            uid:     None,
+            gid:     None,
         },
 
         // 4. Web3 Orchestrator (Your Code) — API Gateway and Job Router
@@ -221,6 +223,8 @@ fn build_process_defs(bin_dir: &Path, arcadia_path: &Path) -> Vec<ProcessDef> {
             args:    vec![],
             env:     vec![],
             restart: true,
+            uid:     None,
+            gid:     None,
         },
     ]
 }

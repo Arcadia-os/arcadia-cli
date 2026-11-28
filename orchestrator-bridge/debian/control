@@ -1,0 +1,12 @@
+Source: arcadia-orchestrator
+Section: net
+Priority: optional
+Maintainer: Michael Kinuthia <michael@arcadiaos.io>
+Build-Depends: debhelper-compat (= 13), cargo, rustc
+Standards-Version: 4.6.0
+
+Package: arcadia-orchestrator
+Architecture: amd64
+Depends: ${misc:Depends}, adduser
+Description: Arcadia OS Web3 Orchestrator Daemon
+ Handles multi-chain coordination, Solana settlement routing, and dispatches jobs to local TEE enclaves.

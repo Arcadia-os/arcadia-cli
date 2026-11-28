@@ -4,30 +4,31 @@
   "version": "0.1.0",
   "identifier": "io.arcadiaos.dashboard",
   "build": {
-    "frontendDist": "https://127.0.0.1:8443"
+    "frontendDist": "../dist"
   },
   "app": {
     "windows": [
       {
         "label": "main",
-        "title": "Arcadia Yield Dashboard",
-        "url": "https://127.0.0.1:8443",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 900,
-        "minHeight": 600,
+        "title": "Arcadia OS Console",
+        "decorations": false,
+        "fullscreen": true,
         "resizable": true,
-        "fullscreen": false,
-        "center": true
+        "center": true,
+        "width": 1180,
+        "height": 740
       }
     ],
     "security": {
       "csp": null
-    }
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
-    "targets": ["deb"],
+    "targets": [
+      "deb"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

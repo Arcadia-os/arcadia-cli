@@ -1,0 +1,18 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    # Create the arcadia-node system user if it doesn't exist
+    if ! getent passwd arcadia-node >/dev/null; then
+        adduser --system --quiet --home /var/lib/arcadia --no-create-home \
+            --shell /bin/false --group --gecos "Arcadia Node Daemon" arcadia-node
+    fi
+
+    # Ensure the working directory exists with correct permissions
+    mkdir -p /var/lib/arcadia
+    chown -R arcadia-node:arcadia-node /var/lib/arcadia
+    chmod 750 /var/lib/arcadia
+fi
+
+#DEBHELPER#
+exit 0

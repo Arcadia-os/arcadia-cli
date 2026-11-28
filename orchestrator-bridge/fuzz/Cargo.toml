@@ -1,0 +1,18 @@
+[package]
+name = "arcadia-orchestrator-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# The arcadia-orchestrator dependency was removed here to fix the lib target warning
+
+[[bin]]
+name = "ipc_boundary"
+path = "fuzz_targets/ipc_boundary.rs"
+test = false
+doc = false

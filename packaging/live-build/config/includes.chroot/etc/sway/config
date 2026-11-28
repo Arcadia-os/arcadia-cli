@@ -64,3 +64,12 @@ client.unfocused        #1c1f21   #0d0f10   #8a8f93   #1c1f21    #1c1f21
 client.focused_inactive #1c1f21   #0d0f10   #8a8f93   #1c1f21    #1c1f21
 
 include /etc/sway/config.d/*
+
+# ── Arcadia Neon Unicorn Boot Animation ─────────────────────────────────────
+# Executes a borderless, fullscreen animation on boot.
+# The player automatically closes when the animation finishes.
+exec --no-startup-id "mpv --fullscreen --no-osc --no-input-default-bindings --keep-open=no /usr/share/arcadia/neon-unicorn.mp4"
+
+# ── Arcadia OpenGL Boot Animation ───────────────────────────────────────────
+# Renders a raw GLSL shader in fullscreen for 3 seconds before yielding.
+exec --no-startup-id "glslViewer /usr/share/arcadia/unicorn.frag -w 1920 -h 1080 -l 3"

@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "target/release/arcadia-orchestrator usr/bin/"

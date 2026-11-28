@@ -1,0 +1,20 @@
+syntax = "proto3";
+package arcadia;
+
+// The service running on Bob's PC
+service WorkerNode {
+    // Master Node calls this to send a payload chunk
+    rpc ReceiveChunk (ChunkRequest) returns (ChunkResponse);
+}
+
+message ChunkRequest {
+    string chunk_id = 1;
+    string parent_job_id = 2;
+    bytes payload_data = 3;  // The actual raw 3D file or AI matrix
+    string workload_type = 4;
+}
+
+message ChunkResponse {
+    bool accepted = 1;
+    string message = 2;
+}

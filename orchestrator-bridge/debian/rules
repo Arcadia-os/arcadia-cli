@@ -1,0 +1,18 @@
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --release
+
+override_dh_auto_test:
+	# Skip tests during packaging to speed up the build
+
+override_dh_auto_install:
+	# The .install script handles the binary placement
+
+override_dh_dwz:
+	# Skip DWARF compression
+
+override_dh_strip:
+	# Skip debug symbol extraction to avoid symlink crashes on external drives

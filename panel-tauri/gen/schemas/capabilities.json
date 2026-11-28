@@ -1,1 +1,1 @@
-{}
+{"default":{"identifier":"default","description":"Default capability for Arcadia Industrial OS Shell","local":true,"windows":["main"],"permissions":["core:default"]}}

@@ -1,20 +1,12 @@
-# Arcadia OS — greetd config
-#
-# Real login prompt, not auto-login-no-password: this is a daily-driver
-# consumer OS, and the desktop session sits on the same machine as the
-# arcadia-panel/arcadia-dashboard service processes — a login screen is
-# the normal, expected boundary for "who can use this machine at all",
-# separate from and in addition to the panel's own wallet-signature
-# login for the dashboard itself.
-#
-# NOTE(assumption, flagged for review): if you actually want silent
-# auto-login for the consumer "just turn it on and it works" feel,
-# this is a one-line change (add `autologin_user`) — held off since it
-# trades away a real security boundary and wasn't explicitly asked for.
-
 [terminal]
 vt = 1
 
 [default_session]
 command = "tuigreet --cmd sway"
 user = "greeter"
+
+[initial_session]
+# Auto-login to the graphical desktop.
+# Software rendering flags included for guaranteed QEMU/VM boot stability.
+command = "WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1 sway"
+user = "user"
