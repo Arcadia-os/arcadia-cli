@@ -1,26 +1,7 @@
-# Arcadia CLI, Desktop Shell & Orchestrator Bridge
-
-Node daemon, Tauri v2 desktop shell, Sway desktop packaging, and multi-chain orchestrator bridge for **Arcadia OS**.
+# Arcadia CLI & Orchestrator Bridge
 
 ## Multi-Repo Architecture
 
-| Repository | Role | Key Components |
-| :--- | :--- | :--- |
-| **`Arcadia-os/arcadia`** | Core OS, Hypervisor & ISO Build | `core/` (KVM, cgroups, XDP/GPU-direct, TEE), `vendor/agent-isolate/`, `arcadia-os-build/` |
-| **`Arcadia-os/arcadia-cli`** | Node Daemon, Tauri Shell & Desktop | `src/` (node CLI), `panel-tauri/` (Tauri v2), `panel/` (web UI), `orchestrator-bridge/`, `packaging/live-build/` |
-| **`Arcadia-os/amm`** | Compute Market & Worker | `arcadia_amm/` (Solana Anchor program), `arcadia-worker/` (KVM sandbox + ZK prover) |
-| **`Arcadia-os/arcadia-console`** | Public Web Portal | React/Vite browser console for enclave and sandbox management |
-
-## Repository Structure
-
-- `src/` — Node CLI daemon, identity, TLS, supervisor, and benchmarks
-- `panel-tauri/` — Tauri v2 desktop application shell
-- `panel/` — Rust-rendered local control panel and TypeScript dashboard
-- `orchestrator-bridge/` — gRPC bridge connecting local enclaves to Solana/EVM settlement
-- `ebpf/` & `enclave/` — XDP packet filtering, namespaces, and enclave scoring
-- `packaging/` — Calamares installer scripts and Debian live-build configs for Sway + greetd
-
-## Build Commands
-
-- Build workspace crates: `cargo build --workspace`
-- Build Tauri desktop shell: `cd panel-tauri && cargo tauri build`
+- Console -> Bridge (HTTP/JSON): POST http://127.0.0.1:8080/api/v1/jobs/submit
+- Bridge -> Worker (gRPC): arcadia.WorkerNode/ReceiveChunk on 127.0.0.1:50051 (arcadia-cli/orchestrator-bridge/proto/arcadia.proto)
+- Bridge <-> Solana: Derives ComputeJob PDAs and settles against ARCADIA_PROGRAM_ID on Devnet/Localnet
