@@ -1,6 +1,0 @@
-arcadia-orchestrator (1.0.0-1) unstable; urgency=medium
-
-  * Initial release for the Arcadia OS daily driver pivot.
-  * Packaged orchestrator as a background daemon.
-
- -- Michael Kinuthia <michael@arcadiaos.io>  Fri, 11 Sep 2026 12:30:00 +0300

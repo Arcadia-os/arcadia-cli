@@ -3,3 +3,11 @@ target/
 orchestrator.toml
 id.json
 .env
+
+# Debian packaging build outputs
+debian/.debhelper/
+debian/arcadia-orchestrator/
+debian/debhelper-build-stamp
+debian/files
+debian/*.debhelper
+debian/*.substvars
